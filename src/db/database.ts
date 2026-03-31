@@ -1,28 +1,30 @@
-import Database from 'better-sqlite3'
+import Database from "better-sqlite3";
 
 import type {
   OutputChunk,
   SessionEntity,
-  WorkspaceEntity
-} from '../domain/types.js'
-import { SCHEMA_SQL } from './schema.js'
+  WorkspaceEntity,
+} from "../domain/types.js";
+import { SCHEMA_SQL } from "./schema.js";
 
 export class SentinelDatabase {
-  private readonly db: Database.Database
+  private readonly db: Database.Database;
 
   constructor(dbPath: string) {
-    this.db = new Database(dbPath)
-    this.db.pragma('journal_mode = WAL')
-    this.db.pragma('foreign_keys = ON')
-    this.db.exec(SCHEMA_SQL)
+    this.db = new Database(dbPath);
+    this.db.pragma("journal_mode = WAL");
+    this.db.pragma("foreign_keys = ON");
+    this.db.exec(SCHEMA_SQL);
   }
 
   close(): void {
-    this.db.close()
+    this.db.close();
   }
 
   upsertWorkspace(workspace: WorkspaceEntity): void {
-    this.db.prepare(`
+    this.db
+      .prepare(
+        `
       INSERT INTO workspaces (
         id, name, repo_url, default_branch, base_clone_path, primary_checkout_path, created_at, updated_at
       ) VALUES (
@@ -35,11 +37,15 @@ export class SentinelDatabase {
         base_clone_path = excluded.base_clone_path,
         primary_checkout_path = excluded.primary_checkout_path,
         updated_at = excluded.updated_at
-    `).run(workspace)
+    `,
+      )
+      .run(workspace);
   }
 
   listWorkspaces(): WorkspaceEntity[] {
-    return this.db.prepare(`
+    return this.db
+      .prepare(
+        `
       SELECT
         id,
         name,
@@ -51,11 +57,15 @@ export class SentinelDatabase {
         updated_at AS updatedAt
       FROM workspaces
       ORDER BY updated_at DESC
-    `).all() as WorkspaceEntity[]
+    `,
+      )
+      .all() as WorkspaceEntity[];
   }
 
   getWorkspace(workspaceId: string): WorkspaceEntity | undefined {
-    return this.db.prepare(`
+    return this.db
+      .prepare(
+        `
       SELECT
         id,
         name,
@@ -67,17 +77,25 @@ export class SentinelDatabase {
         updated_at AS updatedAt
       FROM workspaces
       WHERE id = ?
-    `).get(workspaceId) as WorkspaceEntity | undefined
+    `,
+      )
+      .get(workspaceId) as WorkspaceEntity | undefined;
   }
 
   upsertSession(session: SessionEntity): void {
-    this.db.prepare(`
+    this.db
+      .prepare(
+        `
       INSERT INTO sessions (
         id, workspace_id, label, kind, status, cwd, shell, cols, rows, pid,
-        connected_clients, created_at, updated_at, last_active_at, last_output_seq, exit_code, error_message
+        connected_clients, created_at, updated_at, last_active_at, last_output_seq,
+        exit_code, error_message, metrics_json, project_root, workspace_path,
+        workspace_strategy, mode, cleanup_state
       ) VALUES (
         @id, @workspaceId, @label, @kind, @status, @cwd, @shell, @cols, @rows, @pid,
-        @connectedClients, @createdAt, @updatedAt, @lastActiveAt, @lastOutputSeq, @exitCode, @errorMessage
+        @connectedClients, @createdAt, @updatedAt, @lastActiveAt, @lastOutputSeq,
+        @exitCode, @errorMessage, @metricsJson, @projectRoot, @workspacePath,
+        @workspaceStrategy, @mode, @cleanupState
       )
       ON CONFLICT(id) DO UPDATE SET
         workspace_id = excluded.workspace_id,
@@ -94,13 +112,27 @@ export class SentinelDatabase {
         last_active_at = excluded.last_active_at,
         last_output_seq = excluded.last_output_seq,
         exit_code = excluded.exit_code,
-        error_message = excluded.error_message
-    `).run(session)
+        error_message = excluded.error_message,
+        metrics_json = excluded.metrics_json,
+        project_root = excluded.project_root,
+        workspace_path = excluded.workspace_path,
+        workspace_strategy = excluded.workspace_strategy,
+        mode = excluded.mode,
+        cleanup_state = excluded.cleanup_state
+    `,
+      )
+      .run({
+        ...session,
+        metricsJson: JSON.stringify(session.metrics),
+      });
   }
 
   listSessions(workspaceId?: string): SessionEntity[] {
-    if (workspaceId) {
-      return this.db.prepare(`
+    const rows = (
+      workspaceId
+        ? this.db
+            .prepare(
+              `
         SELECT
           id,
           workspace_id AS workspaceId,
@@ -118,14 +150,22 @@ export class SentinelDatabase {
           last_active_at AS lastActiveAt,
           last_output_seq AS lastOutputSeq,
           exit_code AS exitCode,
-          error_message AS errorMessage
+          error_message AS errorMessage,
+          metrics_json AS metricsJson,
+          project_root AS projectRoot,
+          workspace_path AS workspacePath,
+          workspace_strategy AS workspaceStrategy,
+          mode,
+          cleanup_state AS cleanupState
         FROM sessions
         WHERE workspace_id = ?
         ORDER BY updated_at DESC
-      `).all(workspaceId) as SessionEntity[]
-    }
-
-    return this.db.prepare(`
+      `,
+            )
+            .all(workspaceId)
+        : this.db
+            .prepare(
+              `
       SELECT
         id,
         workspace_id AS workspaceId,
@@ -143,14 +183,30 @@ export class SentinelDatabase {
         last_active_at AS lastActiveAt,
         last_output_seq AS lastOutputSeq,
         exit_code AS exitCode,
-        error_message AS errorMessage
+        error_message AS errorMessage,
+        metrics_json AS metricsJson,
+        project_root AS projectRoot,
+        workspace_path AS workspacePath,
+        workspace_strategy AS workspaceStrategy,
+        mode,
+        cleanup_state AS cleanupState
       FROM sessions
       ORDER BY updated_at DESC
-    `).all() as SessionEntity[]
+    `,
+            )
+            .all()
+    ) as any[];
+
+    return rows.map((row) => ({
+      ...row,
+      metrics: JSON.parse(row.metricsJson),
+    }));
   }
 
   getSession(sessionId: string): SessionEntity | undefined {
-    return this.db.prepare(`
+    const row = this.db
+      .prepare(
+        `
       SELECT
         id,
         workspace_id AS workspaceId,
@@ -168,25 +224,46 @@ export class SentinelDatabase {
         last_active_at AS lastActiveAt,
         last_output_seq AS lastOutputSeq,
         exit_code AS exitCode,
-        error_message AS errorMessage
+        error_message AS errorMessage,
+        metrics_json AS metricsJson,
+        project_root AS projectRoot,
+        workspace_path AS workspacePath,
+        workspace_strategy AS workspaceStrategy,
+        mode,
+        cleanup_state AS cleanupState
       FROM sessions
       WHERE id = ?
-    `).get(sessionId) as SessionEntity | undefined
+    `,
+      )
+      .get(sessionId) as any;
+
+    if (!row) return undefined;
+
+    return {
+      ...row,
+      metrics: JSON.parse(row.metricsJson),
+    };
   }
 
   insertOutputChunk(chunk: OutputChunk): void {
-    this.db.prepare(`
+    this.db
+      .prepare(
+        `
       INSERT OR IGNORE INTO session_output_chunks (
         session_id,
         seq,
         data,
         created_at
       ) VALUES (?, ?, ?, ?)
-    `).run(chunk.sessionId, chunk.seq, chunk.data, chunk.createdAt)
+    `,
+      )
+      .run(chunk.sessionId, chunk.seq, chunk.data, chunk.createdAt);
   }
 
   listOutputChunksAfter(sessionId: string, afterSeq: number): OutputChunk[] {
-    return this.db.prepare(`
+    return this.db
+      .prepare(
+        `
       SELECT
         session_id AS sessionId,
         seq,
@@ -195,11 +272,15 @@ export class SentinelDatabase {
       FROM session_output_chunks
       WHERE session_id = ? AND seq > ?
       ORDER BY seq ASC
-    `).all(sessionId, afterSeq) as OutputChunk[]
+    `,
+      )
+      .all(sessionId, afterSeq) as OutputChunk[];
   }
 
   pruneOutputChunks(sessionId: string, keepChunkCount: number): void {
-    this.db.prepare(`
+    this.db
+      .prepare(
+        `
       DELETE FROM session_output_chunks
       WHERE session_id = ?
         AND seq <= COALESCE((
@@ -209,11 +290,15 @@ export class SentinelDatabase {
           ORDER BY seq DESC
           LIMIT 1 OFFSET ?
         ), -1)
-    `).run(sessionId, sessionId, keepChunkCount)
+    `,
+      )
+      .run(sessionId, sessionId, keepChunkCount);
   }
 
   markStaleSessionsClosed(message: string): void {
-    this.db.prepare(`
+    this.db
+      .prepare(
+        `
       UPDATE sessions
       SET
         status = 'closed',
@@ -226,26 +311,40 @@ export class SentinelDatabase {
         updated_at = ?,
         last_active_at = ?
       WHERE status IN ('starting', 'ready', 'disconnected')
-    `).run(message, new Date().toISOString(), new Date().toISOString())
+    `,
+      )
+      .run(message, new Date().toISOString(), new Date().toISOString());
   }
 
-  counts(): { workspaceCount: number; sessionCount: number; liveSessionCount: number } {
-    const workspaceCount = this.db.prepare('SELECT COUNT(*) AS count FROM workspaces').get() as {
-      count: number
-    }
-    const sessionCount = this.db.prepare('SELECT COUNT(*) AS count FROM sessions').get() as {
-      count: number
-    }
-    const liveSessionCount = this.db.prepare(`
+  counts(): {
+    workspaceCount: number;
+    sessionCount: number;
+    liveSessionCount: number;
+  } {
+    const workspaceCount = this.db
+      .prepare("SELECT COUNT(*) AS count FROM workspaces")
+      .get() as {
+      count: number;
+    };
+    const sessionCount = this.db
+      .prepare("SELECT COUNT(*) AS count FROM sessions")
+      .get() as {
+      count: number;
+    };
+    const liveSessionCount = this.db
+      .prepare(
+        `
       SELECT COUNT(*) AS count
       FROM sessions
       WHERE status IN ('starting', 'ready', 'disconnected')
-    `).get() as { count: number }
+    `,
+      )
+      .get() as { count: number };
 
     return {
       workspaceCount: workspaceCount.count,
       sessionCount: sessionCount.count,
-      liveSessionCount: liveSessionCount.count
-    }
+      liveSessionCount: liveSessionCount.count,
+    };
   }
 }

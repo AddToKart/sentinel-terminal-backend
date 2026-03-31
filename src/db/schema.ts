@@ -31,6 +31,12 @@ CREATE TABLE IF NOT EXISTS sessions (
   last_output_seq INTEGER NOT NULL DEFAULT 0,
   exit_code INTEGER,
   error_message TEXT,
+  metrics_json TEXT NOT NULL DEFAULT '{}',
+  project_root TEXT,
+  workspace_path TEXT,
+  workspace_strategy TEXT,
+  mode TEXT NOT NULL DEFAULT 'cloud',
+  cleanup_state TEXT NOT NULL DEFAULT 'active',
   FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 );
 
@@ -49,4 +55,4 @@ CREATE TABLE IF NOT EXISTS session_output_chunks (
 
 CREATE INDEX IF NOT EXISTS idx_output_chunks_session_seq
   ON session_output_chunks(session_id, seq);
-`
+`;
